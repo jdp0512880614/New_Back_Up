@@ -87,7 +87,7 @@ header { position: relative; z-index: 3; height: var(--head); display: flex; ali
 [data-view=run] #compose, [data-view=home] #side, [data-view=home] #channels { display: none; }
 #new { background: var(--panel); border: 1px solid var(--edge); border-radius: 22px; padding: 1.2rem 1.25rem 1.1rem; box-shadow: 0 2rem 5rem rgb(0 0 0 / .45); transition: border-color .2s; }
 #new:focus-within { border-color: rgb(160 185 225 / .32); }
-#request { width: 100%; background: none; border: 0; outline: 0; resize: none; font-size: 1.25rem; line-height: 1.45; letter-spacing: -.01em; color: var(--bright); max-height: 32dvh; }
+#request { width: 100%; background: none; border: 0; outline: 0; resize: none; overflow-y: hidden; font-size: 1.25rem; line-height: 1.45; letter-spacing: -.01em; color: var(--bright); max-height: 32dvh; }
 ::placeholder { color: #75819a; opacity: 1; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.1rem; margin-top: .75rem; color: var(--dim); font-size: .92rem; }
 .row .go { margin-left: auto; font-size: 1rem; }
@@ -141,7 +141,7 @@ pre { font: .8rem/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywher
 #frame { flex: 1; border: 0; background: #fff; }
 #talk { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .75rem; padding: .35rem; background: var(--raised); border: 1px solid var(--edge); border-radius: 24px; }
 #talk:focus-within { border-color: rgb(160 185 225 / .32); }
-#note { flex: 1; min-width: 0; background: none; border: 0; outline: 0; padding: .4rem .9rem; resize: none; max-height: 9rem; color: var(--bright); }
+#note { flex: 1; min-width: 0; background: none; border: 0; outline: 0; padding: .4rem .9rem; resize: none; overflow-y: hidden; max-height: 9rem; color: var(--bright); }
 #talk .error { flex-basis: 100%; padding: 0 .9rem .4rem; }
 
 #channels { position: fixed; z-index: 1; left: 0; right: calc(var(--side) + 2 * var(--pad)); bottom: 0; height: var(--foot); padding-bottom: 1rem; }

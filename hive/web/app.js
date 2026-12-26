@@ -357,7 +357,11 @@ function submit(form, field, error, action) {
     if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); form.requestSubmit(); }
   });
 }
-const grow = (field) => { field.style.height = "auto"; field.style.height = field.scrollHeight + 2 + "px"; };
+const grow = (field) => {
+  field.style.height = "auto";
+  field.style.height = field.scrollHeight + 2 + "px";
+  field.style.overflowY = field.scrollHeight > field.clientHeight + 2 ? "auto" : "hidden"; // Windows draws arrows on any overflow
+};
 
 submit($("new"), $("request"), $("new-error"), async (request) => open((await api("runs", { ...settings(), request })).id));
 submit($("talk"), $("note"), $("talk-error"), async (text) => {
