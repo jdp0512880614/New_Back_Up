@@ -41,7 +41,10 @@ class Files:
 
     def read(self, path: str, offset: int = 1, limit: int = 2000) -> str:
         full = self.resolve(path)
-        text = full.read_bytes().decode("utf-8", "replace")
+        data = full.read_bytes()
+        if b"\0" in data[:8000] and not data.startswith((b"\xff\xfe", b"\xfe\xff")):
+            raise ValueError(f"{path} is not a text file. For an image or PDF use view_file.")
+        text = data.decode("utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8", "replace")
         self.seen[full] = self._digest(full)
         lines = text.splitlines(keepends=True)
         start = max(offset, 1) - 1

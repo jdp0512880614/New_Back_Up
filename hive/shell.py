@@ -14,6 +14,13 @@ WINDOWS = os.name == "nt"
 SHELL_NAME = "Windows PowerShell 5.1 (it has no && or ||)" if WINDOWS else "bash"
 SECRET_NAME = re.compile(r"ANTHROPIC|KEY|TOKEN|SECRET|PASSW|CREDENTIAL", re.I)
 OUTPUT_LIMIT = 20_000
+# Windows PowerShell 5.1 otherwise reads, writes and prints text in old encodings, which garbles it.
+POWERSHELL_UTF8 = (
+    "try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}; "
+    "$OutputEncoding = New-Object Text.UTF8Encoding $false; "
+    "$PSDefaultParameterValues['Get-Content:Encoding'] = 'UTF8'; "
+    "$PSDefaultParameterValues['Out-File:Encoding'] = 'UTF8'\n"
+)
 # Pass on a program's own exit code, and fail when a cmdlet fails or a program does not exist.
 POWERSHELL_EXIT = "\n$ok = $?; if ($LASTEXITCODE) { exit $LASTEXITCODE }; if (-not $ok) { exit 1 }"
 
@@ -47,12 +54,13 @@ class Shell:
         self.cwd = cwd
         self.log_dir = log_dir
         self.env = {k: v for k, v in os.environ.items() if k in pass_env or not SECRET_NAME.search(k)}
+        self.env["PYTHONUTF8"] = "1"
         self.background: list = []
         self.count = 0
 
     async def _spawn(self, command: str, output):
         if WINDOWS:
-            command += POWERSHELL_EXIT
+            command = POWERSHELL_UTF8 + command + POWERSHELL_EXIT
             argv = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command]
         else:
             argv = ["bash", "-c", command]

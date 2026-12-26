@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import platform
 import re
@@ -15,11 +16,15 @@ from anthropic import AsyncAnthropic, beta_async_tool
 from hive import prompts
 from hive.agent import Agent, AgentStopped
 from hive.budget import Budget, BudgetExceeded
+from hive.eyes import Eyes, picture
 from hive.files import Files
 from hive.shell import SHELL_NAME, Shell
 
 MAX_NUDGES = 3
 POLL_SECONDS = 0.5
+# A request may be at most 32 MB, and everything an agent has seen is sent again each time.
+MEDIA_LIMIT = 16_000_000
+PAGE_TYPES = (".html", ".htm", ".svg")
 tool = beta_async_tool(eager_input_streaming=True)
 
 
@@ -61,6 +66,8 @@ class Team:
         self.state.mkdir(parents=True, exist_ok=True)
         self.budget = Budget(self.options.budget)
         self.shell = Shell(self.workspace, self.state, self.options.pass_env)
+        self.eyes = Eyes()
+        self.shots = len(list(self.state.glob("shot-*.jpg")))
         self.agents: dict[str, Agent] = {}
         self.tasks: list[asyncio.Task] = []
         self.result: asyncio.Future | None = None
@@ -74,12 +81,12 @@ class Team:
         with (self.state / "log.jsonl").open("a", encoding="utf-8") as f:
             f.write(json.dumps({"time": time.time(), "kind": kind, "who": who, "text": text,
                                 "spent": round(self.budget.spent, 4), **extra}) + "\n")
-        if kind in ("start", "end", "mail", "working", "idle"):
+        if kind in ("start", "end", "mail", "working", "idle", "shot"):
             return  # for the control room, not the terminal
         if kind == "result" and not extra.get("failed"):
             return
         if kind == "tool":
-            detail = next((str(v) for k, v in extra["input"].items() if k in ("command", "path", "to", "name")), "")
+            detail = next((str(v) for k, v in extra["input"].items() if k in ("command", "path", "page", "to", "name")), "")
             text = f"{text} {detail}"
         line = " ".join(text.split())
         line = line if len(line) <= 160 else line[:157] + "..."
@@ -87,8 +94,61 @@ class Team:
 
     # --- tools ---
 
-    def _work_tools(self, write: bool = True) -> list:
+    def _work_tools(self, name: str, write: bool = True) -> list:
         files, shell = Files(self.workspace), self.shell
+        shown = 0
+
+        def show(text: str, data: bytes, kind: str = "image") -> list:
+            nonlocal shown
+            if shown + len(data) > MEDIA_LIMIT:
+                raise ValueError("you have looked at as many pictures and PDFs as one conversation can hold. "
+                                 "Check with a script instead.")
+            shown += len(data)
+            if kind == "image":
+                self.shots += 1
+                shot = f"shot-{self.shots}.jpg"
+                (self.state / shot).write_bytes(data)
+                self.log("shot", name, shot)
+                return [{"type": "text", "text": text}, picture(data)]
+            source = {"type": "base64", "media_type": "application/pdf", "data": base64.b64encode(data).decode()}
+            return [{"type": "text", "text": text}, {"type": "document", "source": source}]
+
+        @tool
+        async def look_at_page(
+            page: str, width: int = 1280, height: int = 800, dark: bool = False, full_page: bool = False,
+            steps: list[str] = [],
+        ) -> list:
+            """Open a web page in a real browser, use it, and see it. Also reports script errors and sideways scrolling.
+
+            Args:
+                page: An HTML or SVG file in the workspace, or an http address such as a server you started.
+                width: Window width. Use 390 for a phone.
+                height: Window height.
+                dark: Ask the page for its dark theme.
+                full_page: Show the page down to 1600px instead of one window.
+                steps: Done in order before the picture is taken, each starting from a fresh page. Forms:
+                    "click SELECTOR", "fill SELECTOR => TEXT", "press Enter", "hover SELECTOR",
+                    "scroll SELECTOR", "scroll 900", "wait 500". Selectors are CSS, or text=Save.
+            """
+            url = page
+            if not re.match(r"https?://", page, re.I):
+                full = files.resolve(page)
+                if full.suffix.lower() not in PAGE_TYPES or not full.is_file():
+                    raise ValueError(f"{page} is not an HTML or SVG file in the workspace, or an http address")
+                url = full.as_uri()
+            return show(*await self.eyes.look(url, width, height, dark, full_page, steps))
+
+        @tool
+        async def view_file(path: str) -> list:
+            """See an image or PDF file.
+
+            Args:
+                path: File, relative to the workspace.
+            """
+            data = files.resolve(path).read_bytes()
+            if data.startswith(b"%PDF-"):
+                return show(path, data, "pdf")
+            return show(path, await self.eyes.image(data))
 
         @tool
         async def run_command(command: str, timeout: int = 120, background: bool = False) -> str:
@@ -147,7 +207,7 @@ class Team:
             """
             return files.edit(path, old, new)
 
-        reading = [run_command, list_files, read_file]
+        reading = [run_command, list_files, read_file, look_at_page, view_file]
         return [*reading, write_file, edit_file] if write else reading
 
     def _message_tool(self, sender: str):
@@ -197,7 +257,7 @@ class Team:
             """
             return await self._finish(summary, check_command)
 
-        return [*self._work_tools(), self._message_tool("lead"), hire, finish]
+        return [*self._work_tools("lead"), self._message_tool("lead"), hire, finish]
 
     # --- people ---
 
@@ -229,7 +289,7 @@ class Team:
                 return "nothing arrived"
             return "message received"
 
-        tools = [*self._work_tools(), self._message_tool(name), wait_for_message]
+        tools = [*self._work_tools(name), self._message_tool(name), wait_for_message]
         model = self.options.worker_model or self.options.model
         agent = self._agent(name, prompts.TEAMMATE, tools, model, role)
         self.agents[name] = agent
@@ -311,7 +371,7 @@ class Team:
             return "recorded"
 
         reviewer = self._agent(
-            "reviewer", prompts.REVIEWER, [*self._work_tools(write=False), verdict], self.options.model
+            "reviewer", prompts.REVIEWER, [*self._work_tools("reviewer", write=False), verdict], self.options.model
         )
         text = (
             f"The request:\n<request>\n{self.request}\n</request>\n\n"
@@ -384,5 +444,6 @@ class Team:
                 task.cancel()
             await asyncio.gather(*self.tasks, return_exceptions=True)
             await self.shell.stop_background()
+            await self.eyes.close()
         result.spent = self.budget.spent
         return result

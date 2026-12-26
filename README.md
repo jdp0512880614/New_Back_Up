@@ -19,8 +19,8 @@ agents work, message the lead, stop a run, and preview the result. Every spike o
 something an agent really did. Runs started from the terminal in this folder show up too, and closing the
 control room does not stop a run.
 
-It listens on this computer only. It draws at your screen's full resolution and lowers that by itself if the
-graphics card cannot keep up.
+It listens on this computer only. It draws at your screen's full resolution. If the graphics
+card cannot keep up it draws fewer fibres and fewer frames, but stays sharp. `tools/make_brain.py` grew the brain.
 
 ## Mac / Linux
 
@@ -70,8 +70,13 @@ you -> lead  -> hires teammates, who work at the same time and message each othe
 - `team.py`: hiring, messages, budget warning, the finish checks
 - `agent.py`: one agent's conversation, inbox and tool loop
 - `files.py`, `shell.py`: what agents can touch
+- `eyes.py`: how agents see pages and pictures
 - `prompts.py`: how each role behaves
 - `ui.py`, `web/`: the control room
+
+Agents check their own screens in a real browser (your Edge or Chrome, with a clean profile): desktop and phone
+sizes, dark mode, clicking and typing. You see the same pictures in the control room. If the browser is somewhere
+unusual, set `HIVE_BROWSER` to its full path.
 
 Exit code is 0 only if the check passed and the reviewer approved.
 

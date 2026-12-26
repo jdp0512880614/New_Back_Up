@@ -9,7 +9,7 @@ import anthropic
 import httpx2
 from anthropic import AsyncAnthropic
 
-from hive.budget import Budget
+from hive.budget import Budget, BudgetExceeded
 
 MAX_TOKENS = 128_000
 MAX_ATTEMPTS = 5
@@ -57,7 +57,10 @@ class Agent:
             "model": model,
             "max_tokens": MAX_TOKENS,
             "system": system,
-            "tools": [t.to_dict() for t in tools] + [{"type": "web_search_20260318", "name": "web_search"}],
+            "tools": [t.to_dict() for t in tools] + [
+                {"type": "web_search_20260318", "name": "web_search"},
+                {"type": "web_fetch_20260318", "name": "web_fetch"},
+            ],
             "output_config": {"effort": effort},
             "cache_control": {"type": "ephemeral"},
             "context_management": {"edits": [{"type": "compact_20260112"}]},
@@ -95,6 +98,9 @@ class Agent:
                 if self.container and isinstance(error, anthropic.BadRequestError) and "container" in str(error):
                     self.container = None  # web search's sandbox expired
                     continue
+                if isinstance(error, anthropic.BadRequestError) and self._drop_media():
+                    self.log("retry", self.name, f"the API rejected a picture or PDF: {error}")
+                    continue
                 if attempt == MAX_ATTEMPTS or not retryable(error):
                     raise
                 self.log("retry", self.name, f"{type(error).__name__}: {error}")
@@ -106,17 +112,34 @@ class Agent:
             return response
         raise AgentStopped("the API kept rejecting the request")
 
+    def _drop_media(self) -> bool:
+        """Take pictures and PDFs out of the message just rejected, so one bad file cannot end the run.
+
+        Only the newest message: the API has already accepted, and must keep seeing, the rest.
+        """
+        dropped = False
+        for result in self.messages[-1]["content"] if isinstance(self.messages[-1]["content"], list) else []:
+            if isinstance(result.get("content"), list):
+                kept = [b for b in result["content"] if b["type"] == "text"]
+                if len(kept) < len(result["content"]):
+                    kept.append({"type": "text", "text": "[The API could not accept this picture or PDF, so it is left out.]"})
+                    result["content"], dropped = kept, True
+        return dropped
+
     async def _call(self, block) -> dict:
         self.log("tool", self.name, block.name, input=block.input, id=block.id)
         failed = False
         try:
             if block.name not in self.tools:
                 raise ValueError(f"no tool named {block.name}")
-            text = await self.tools[block.name].call(block.input)
-        except (ValueError, OSError) as error:
-            text, failed = f"Error: {error}", True
+            content = await self.tools[block.name].call(block.input)
+        except (BudgetExceeded, AgentStopped, anthropic.AnthropicError):
+            raise  # a nested review hit something that ends the whole run
+        except Exception as error:
+            content, failed = f"Error: {error or type(error).__name__}", True
+        text = content if isinstance(content, str) else "\n".join(b["text"] for b in content if b["type"] == "text")
         self.log("result", self.name, text, tool=block.name, failed=failed, id=block.id)
-        return {"type": "tool_result", "tool_use_id": block.id, "content": text, "is_error": failed}
+        return {"type": "tool_result", "tool_use_id": block.id, "content": content, "is_error": failed}
 
     async def turn(self, text: str, stop: Callable[[], bool] = lambda: False) -> str:
         """Send text, run tools until the agent ends its turn, and return its closing words."""
@@ -156,7 +179,9 @@ class Agent:
             results = await asyncio.gather(*(self._call(b) for b in calls))
             if self.inbox:
                 # Inside a tool result: a turn that also used web search accepts nothing else.
-                results[-1]["content"] += "\n\n[Arrived while you were working]\n" + self.take_mail()
+                note = "\n\n[Arrived while you were working]\n" + self.take_mail()
+                last = results[-1]["content"]
+                results[-1]["content"] = last + note if isinstance(last, str) else [*last, {"type": "text", "text": note}]
             self.messages.append({"role": "user", "content": results})
             if stop():
                 return said

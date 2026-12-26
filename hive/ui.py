@@ -30,6 +30,7 @@ from hive.cli import new_workspace
 from hive.files import Files
 
 WEB = Path(__file__).parent / "web"
+STATIC = ("app.js", "brain.js", "brain.bin", "style.css", "icon.svg", "geist.woff2", "geist-mono.woff2")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 CHUNK = 1_000_000
 ALIVE_SECONDS = 15
@@ -43,7 +44,7 @@ TYPES = {
     ".csv": "text/csv; charset=utf-8", ".pdf": "application/pdf",
 }
 CSP = (
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; "
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; font-src 'self'; "
     "frame-src http://127.0.0.1:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 )
 
@@ -288,14 +289,16 @@ def control_handler(runs: Runs, token: str):
                 case [""]:
                     page = (WEB / "index.html").read_text(encoding="utf-8").replace("{{token}}", token)
                     self.send(200, page.encode(), TYPES[".html"])
-                case [name] if name in ("app.js", "brain.js", "style.css", "icon.svg"):
-                    self.send(200, (WEB / name).read_bytes(), TYPES[Path(name).suffix])
+                case [name] if name in STATIC:
+                    self.send(200, (WEB / name).read_bytes(), TYPES.get(Path(name).suffix, "application/octet-stream"))
                 case ["api", "runs"]:
                     self.json({"runs": runs.list(), "key": bool(os.environ.get("ANTHROPIC_API_KEY"))})
                 case ["api", "runs", run, "events"]:
                     self.json(runs.events(run, max(0, int(query.get("after", 0)))))
                 case ["api", "runs", run, "files"]:
                     self.json({"files": Files(runs.folder(run)).list().splitlines()})
+                case ["api", "runs", run, "shot", name] if re.fullmatch(r"shot-\d+\.jpg", name):
+                    self.send(200, (runs.folder(run) / ".hive" / name).read_bytes(), TYPES[".jpg"])
                 case ["api", "runs", run, "file"]:
                     self.json({"text": Files(runs.folder(run)).read(query.get("path", ""))})
                 case _:

@@ -2,7 +2,7 @@ import { Brain } from "/brain.js";
 
 const $ = (id) => document.getElementById(id);
 const token = document.querySelector("meta[name=hive-token]").content;
-const brain = new Brain($("brain"), $("wires"), $("agents"));
+const brain = new Brain($("brain"), $("wires"), $("agents"), $("field"));
 const FEED_LIMIT = 500;
 
 let run = null; // the open build
@@ -53,6 +53,8 @@ function describe(name, input) {
     case "read_file": return ["Read ", code(input.path)];
     case "list_files": return ["Looked through the files"];
     case "hire": return [`Hired ${input.name}, ${input.role}`];
+    case "look_at_page": return ["Looked at ", code(input.page), input.width ? ` at ${input.width}px wide` : ""];
+    case "view_file": return ["Viewed ", code(input.path)];
     case "wait_for_message": return ["Waiting for a message"];
     case "finish": return ["Submitted the work for checking"];
     case "verdict": return [input.passed ? "Approved the work" : "Rejected the work"];
@@ -64,7 +66,7 @@ function describe(name, input) {
 
 function reset() {
   brain.clear();
-  Object.assign(run, { agents: new Map(), tools: new Map(), marks: [], first: 0, latest: 0, spent: 0, cap: 0, end: null });
+  Object.assign(run, { agents: new Map(), tools: new Map(), marks: [], first: 0, latest: 0, speaker: "", spent: 0, cap: 0, end: null });
   $("names").replaceChildren();
   $("outcome").hidden = true;
 }
@@ -78,6 +80,7 @@ function agent(name, role = "") {
     run.agents.set(name, found);
     brain.add(name, element);
     $("names").append(make("span", { textContent: name }));
+    document.documentElement.style.setProperty("--rows", run.agents.size);
   }
   return found;
 }
@@ -96,6 +99,8 @@ function add(event, className, ...body) {
   const name = event.kind === "mail" ? `${event.who === "user" ? "you" : event.who} to ${event.to}` : event.who;
   const row = make("li", { className }, make("div", { className: "top" }, make("b", { textContent: name }),
     make("time", { textContent: clock(event.time - run.first) })), ...body);
+  if (run.speaker === name) row.classList.add("same"); // one heading for a run of actions by the same agent
+  run.speaker = name;
   feed.append(row);
   while (feed.children.length > FEED_LIMIT) feed.firstChild.remove();
   if (pinned) run.scroll = true;
@@ -141,6 +146,12 @@ function take(event) {
         tool.row.classList.toggle("bad", !!event.failed);
       }
       if (event.failed) mark("bad");
+      break;
+    }
+    case "shot": {
+      const image = make("img", { src: "/api/" + inRun("shot/" + event.text), alt: `What ${event.who} saw`, loading: "lazy" });
+      image.onload = () => { if (run?.running) $("activity").scrollTop = $("activity").scrollHeight; };
+      add(event, "shot", make("a", { href: image.src, target: "_blank" }, image));
       break;
     }
     case "say":
@@ -190,7 +201,7 @@ function render() {
   $("spent").textContent = dollars(run.spent);
   $("cap").textContent = run.cap ? `of ${dollars(run.cap)}` : "";
   $("fill").style.transform = `scaleX(${run.cap ? Math.min(1, run.spent / run.cap) : 0})`;
-  $("note").placeholder = run.running ? "Tell the lead something" : "What should change?";
+  $("note").placeholder = run.running ? "Message the lead" : "What should change?";
   $("send").textContent = run.running ? "Send" : "Build";
   outcome();
 }
@@ -384,6 +395,9 @@ addEventListener("hashchange", () => {
 function traces() {
   requestAnimationFrame(traces);
   if (!run?.first) return;
+  const busy = run.running ? [...run.agents.values()].filter((a) => a.busy !== null).map((a) => a.name) : [];
+  const said = !busy.length ? "" : busy.length > 3 ? `${busy.length} agents working` : `${busy.join(", ")} working`;
+  if ($("now").textContent !== said) { $("now").textContent = said; $("now").hidden = !said; }
   $("clock").textContent = clock((run.running ? Date.now() / 1000 : run.latest) - run.first);
   const canvas = $("traces"), box = canvas.getBoundingClientRect(), dpr = devicePixelRatio || 1;
   if (!box.width || !box.height) return;
@@ -392,30 +406,43 @@ function traces() {
   const pen = canvas.getContext("2d"), rem = parseFloat(getComputedStyle(document.documentElement).fontSize) * dpr;
   pen.clearRect(0, 0, w, h);
   const now = run.running ? Date.now() / 1000 : run.latest, span = Math.max(20, now - run.first);
-  const left = 10 * rem, right = w - 1.75 * rem, x = (t) => left + ((t - run.first) / span) * (right - left);
-  const agents = [...run.agents.values()], gap = h / (agents.length + 0.35);
+  const left = 9.5 * rem, right = w - 1.5 * rem, x = (t) => left + ((t - run.first) / span) * (right - left);
+  const agents = [...run.agents.values()], gap = h / Math.max(agents.length, 1);
   agents.forEach((a, i) => {
-    const y = gap * (i + 0.72), tall = Math.min(gap * 0.6, 2.2 * rem);
+    const y = Math.round(gap * (i + 0.62)), tall = gap * 0.5;
     const name = $("names").children[i];
     name.style.top = y / dpr + "px";
-    name.style.color = a.busy === null ? "var(--dim)" : "";
-    pen.fillStyle = "#22262b";
+    name.classList.toggle("busy", a.busy !== null);
+    pen.fillStyle = "rgba(160,185,225,.09)";
     pen.fillRect(left, y, right - left, dpr);
-    pen.fillStyle = "#8d9299";
-    for (const [from, to] of a.busy === null ? a.spans : [...a.spans, [a.busy, now]]) pen.fillRect(x(from), y - dpr / 2, Math.max(dpr, x(to) - x(from)), 2 * dpr);
+    for (const [from, to] of a.busy === null ? a.spans : [...a.spans, [a.busy, now]]) {
+      const live = to === now && a.busy !== null, x0 = x(from), x1 = Math.max(x0 + dpr, x(to));
+      const band = pen.createLinearGradient(0, y - tall * 0.7, 0, y);
+      band.addColorStop(0, "rgba(130,170,235,0)");
+      band.addColorStop(1, live ? "rgba(255,110,60,.2)" : "rgba(130,170,235,.15)");
+      pen.fillStyle = band;
+      pen.fillRect(x0, y - tall * 0.7, x1 - x0, tall * 0.7);
+      pen.fillStyle = live ? "#ff7a4a" : "rgba(170,195,235,.55)";
+      pen.fillRect(x0, y, x1 - x0, dpr);
+    }
+    pen.lineJoin = "round";
+    pen.globalCompositeOperation = "lighter";
     for (const mark of run.marks) {
       if (mark.who !== a.name) continue;
-      const mx = x(mark.time), size = tall * (mark.kind === "mail" ? 1 : 0.62);
-      pen.strokeStyle = mark.kind === "tool" ? "#ecebe6" : "#ff5a2a";
-      pen.lineWidth = 1.4 * dpr;
+      const mx = x(mark.time), size = tall * (mark.kind === "tool" ? 0.72 : 1), down = mark.kind === "bad" ? -0.7 : 1;
       pen.beginPath(); // a spike: sharp up, short undershoot
-      const down = mark.kind === "bad" ? -1 : 1;
-      pen.moveTo(mx - 0.12 * rem, y);
+      pen.moveTo(mx - 0.1 * rem, y);
       pen.lineTo(mx, y - size * down);
-      pen.lineTo(mx + 0.12 * rem, y + size * 0.28 * down);
-      pen.lineTo(mx + 0.24 * rem, y);
-      pen.stroke();
+      pen.lineTo(mx + 0.11 * rem, y + size * 0.26 * down);
+      pen.lineTo(mx + 0.26 * rem, y);
+      const ink = mark.kind === "tool" ? "190,212,250" : "255,96,44";
+      for (const [wide, strong] of [[5, 0.12], [1.3, 0.95]]) {
+        pen.lineWidth = wide * dpr;
+        pen.strokeStyle = `rgba(${ink},${strong})`;
+        pen.stroke();
+      }
     }
+    pen.globalCompositeOperation = "source-over";
   });
 }
 traces();
