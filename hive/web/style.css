@@ -82,14 +82,14 @@ header { position: relative; z-index: 3; height: var(--head); display: flex; ali
 #build-list .done { color: var(--good); }
 #build-list .running { color: var(--fire); }
 
-#compose { position: fixed; z-index: 2; left: 50%; bottom: 5dvh; width: min(50rem, calc(100vw - 2 * var(--pad))); transform: translateX(-50%); }
+#compose { position: fixed; z-index: 2; left: 50%; bottom: 5dvh; width: min(54rem, calc(100vw - 2 * var(--pad))); transform: translateX(-50%); }
 #compose h1 { font-size: clamp(2.1rem, 4rem, 10vw); font-weight: 550; line-height: 1.05; letter-spacing: -.05em; text-align: center; margin-bottom: 1.6rem; color: var(--bright); text-wrap: balance; }
 [data-view=run] #compose, [data-view=home] #side, [data-view=home] #channels { display: none; }
 #new { background: var(--panel); border: 1px solid var(--edge); border-radius: 22px; padding: 1.2rem 1.25rem 1.1rem; box-shadow: 0 2rem 5rem rgb(0 0 0 / .45); transition: border-color .2s; }
 #new:focus-within { border-color: rgb(160 185 225 / .32); }
 #request { width: 100%; background: none; border: 0; outline: 0; resize: none; font-size: 1.25rem; line-height: 1.45; letter-spacing: -.01em; color: var(--bright); max-height: 32dvh; }
 ::placeholder { color: #75819a; opacity: 1; }
-.row { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.4rem; margin-top: .75rem; color: var(--dim); font-size: .92rem; }
+.row { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1.1rem; margin-top: .75rem; color: var(--dim); font-size: .92rem; }
 .row .go { margin-left: auto; font-size: 1rem; }
 .row label { display: flex; align-items: center; gap: .5rem; }
 select, .money { background: var(--raised); border: 1px solid var(--edge); border-radius: 10px; padding: .34rem .6rem; color: var(--bright); }

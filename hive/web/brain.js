@@ -139,7 +139,11 @@ function fibres({ data, count }, sites) {
 
 // --- shaders ---
 
+// GLSL leaves pow() of a negative number and smoothstep() with its edges reversed undefined, and real cards return
+// "not a number", which the glow then spreads into black blocks. So: bell() for squares, max(0.) inside every pow().
+const SAFE = "vec3 safe(vec3 c) { return any(isnan(c)) || any(isinf(c)) ? vec3(0.) : clamp(c, 0., 64.); }";
 const VIEW = `
+float bell(float x) { return exp(-x * x); }
 uniform mat3 turn; uniform vec4 lens; // scale, centre
 vec4 look(vec3 p, out vec3 v) {
   v = turn * p;
@@ -157,7 +161,7 @@ void main() {
   for (int i = 0; i < ${SITES}; i++) {
     float d = distance(position, sites[i].xyz), age = fired[i];
     hot += sites[i].w * .7 * exp(-d * d * 40.) + exp(-d * d * 60.) * exp(-age * 2.2) * .7
-         + .5 * exp(-pow((d - age * .8) * 14., 2.)) * exp(-age * 2.4);
+         + .5 * bell((d - age * .8) * 14.) * exp(-age * 2.4);
   }
 }`;
 const GLASS_F = `#version 300 es
@@ -166,7 +170,7 @@ in vec3 at, n; in float h, hot; uniform float solid; out vec4 pixel;
 float box(vec3 r, vec3 to, float inner, float outer) { return smoothstep(outer, inner, dot(r, normalize(to))); }
 void main() {
   vec3 N = normalize(n), V = normalize(vec3(0., 0., ${CAMERA.toFixed(1)}) - at), R = reflect(-V, N);
-  float facing = max(dot(N, V), 0.), rim = pow(1. - facing, 3.2);
+  float facing = max(dot(N, V), 0.), rim = pow(max(1. - facing, 0.), 3.2);
   float open = mix(.1, 1., smoothstep(.05, .85, h)); // little light reaches the grooves
   // Three studio lights: a wide one above, a tall strip behind on the right, a dim floor bounce.
   float key = box(R, vec3(-.45, .85, .55), 1., .45), strip = box(R, vec3(.95, .25, -.12), .96, .7);
@@ -180,7 +184,7 @@ void main() {
   // Signals light the tissue from inside, so the thin floor of each groove glows most.
   float glow = min(hot, 2.);
   color = mix(color, color * vec3(1.3, .75, .6), min(glow, 1.));
-  color += vec3(1., .2, .045) * glow * (.1 + .62 * pow(1. - h, 1.4) + .2 * rim);
+  color += vec3(1., .2, .045) * glow * (.1 + .62 * pow(max(1. - h, 0.), 1.4) + .2 * rim);
   float cover = mix(.6, .95, rim) * mix(.8, 1., open);
   pixel = vec4(color, cover) * solid;
 }`;
@@ -194,8 +198,8 @@ out vec3 color; out float across;
 vec2 signal(float site, float t) { // (spike, steady flow) from the site at the t = 0 end
   if (site < 0.) return vec2(0.);
   int i = int(site); float age = fired[i];
-  float spike = exp(-pow((t - age * .75) * 9., 2.)) * exp(-age * .9) * 1.1 + .35 * exp(-age * 3.) * exp(-t * 6.);
-  float flow = pow(.5 + .5 * sin(t * 9. - time * 2.6 + extra.w * 6.283), 14.) * exp(-t * 1.6);
+  float spike = bell((t - age * .75) * 9.) * exp(-age * .9) * 1.1 + .35 * exp(-age * 3.) * exp(-t * 6.);
+  float flow = pow(max(.5 + .5 * sin(t * 9. - time * 2.6 + extra.w * 6.283), 0.), 14.) * exp(-t * 1.6);
   return vec2(spike, sites[i].w * (flow * .75 + .1 * exp(-t * 3.)));
 }
 void main() {
@@ -211,7 +215,7 @@ void main() {
     lit = extra.z * .04 * smoothstep(-1.1, .75, depth) * smoothstep(0., .08, form * 1.25 - t);
   } else {
     float behind = message - t;
-    hot = extra.z * step(0., behind) * (exp(-behind * 5.) * 1. + exp(-behind * 40.) * 3.) * smoothstep(1.45, 1., message);
+    hot = extra.z * step(0., behind) * (exp(-behind * 5.) * 1. + exp(-behind * 40.) * 3.) * (1. - smoothstep(1., 1.45, message));
   }
   float thick = width * (1. + min(hot, 2.) * .45);
   float fine = min(1., thick); // thinner than a pixel becomes fainter instead
@@ -224,15 +228,16 @@ void main() {
 }`;
 const FIBRE_F = `#version 300 es
 precision highp float; in vec3 color; in float across; uniform float width; out vec4 pixel;
-void main() { pixel = vec4(color * smoothstep(max(width, 1.) + .9, max(width, 1.) - .6, abs(across)), 0.); }`;
+void main() { pixel = vec4(color * (1. - smoothstep(max(width, 1.) - .6, max(width, 1.) + .9, abs(across))), 0.); }`;
 
 const SCREEN_V = `#version 300 es
 out vec2 uv; void main() { uv = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.; gl_Position = vec4(uv * 2. - 1., 0., 1.); }`;
 const DOWN_F = `#version 300 es
 precision highp float; in vec2 uv; uniform sampler2D map; uniform vec2 texel; uniform float cut; out vec4 pixel;
+${SAFE}
 void main() {
   vec3 c = vec3(0.);
-  for (int x = -1; x <= 1; x += 2) for (int y = -1; y <= 1; y += 2) c += texture(map, uv + texel * vec2(x, y)).rgb;
+  for (int x = -1; x <= 1; x += 2) for (int y = -1; y <= 1; y += 2) c += safe(texture(map, uv + texel * vec2(x, y)).rgb);
   c *= .25;
   float top = max(c.r, max(c.g, c.b));
   pixel = vec4(c * (cut > 0. ? smoothstep(cut * .4, cut * 2.5, top) : 1.), 1.);
@@ -246,11 +251,13 @@ void main() {
 }`;
 const FINISH_F = `#version 300 es
 precision highp float; in vec2 uv; uniform sampler2D map, bloom; uniform vec4 room; uniform float glow; out vec4 pixel;
+${SAFE}
 void main() {
   vec4 scene = texture(map, uv);
+  if (isnan(scene.a)) scene = vec4(0.);
   vec2 d = (uv - room.xy) / room.zw; // in brain radii
   vec3 wall = mix(vec3(.0046, .0060, .0090), vec3(.017, .023, .035), exp(-dot(d, d) * .42));
-  vec3 c = wall * (1. - scene.a) + scene.rgb + texture(bloom, uv).rgb * glow;
+  vec3 c = wall * (1. - clamp(scene.a, 0., 1.)) + safe(scene.rgb) + texture(bloom, uv).rgb * glow;
   c = (c * (2.51 * c + .03)) / (c * (2.43 * c + .59) + .14);
   c = pow(clamp(c, 0., 1.), vec3(1. / 2.2));
   float grain = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));

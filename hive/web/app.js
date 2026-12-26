@@ -218,6 +218,8 @@ async function poll(mine) {
       for (const id of ["files", "preview"]) if (!$(id).hidden) show(id);
       loadBuilds();
     }
+    // A run that was killed never says its agents stopped.
+    if (!data.running && !data.more) for (const a of run.agents.values()) setBusy(a, false, run.latest);
     if (data.problem) $("talk-error").textContent = data.problem;
     if (data.events.length || data.running) render();
     else if (!mine.drawn) render();
