@@ -1,0 +1,165 @@
+"""One agent: a conversation with Claude, an inbox, and the loop that runs its tools."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+
+import anthropic
+import httpx2
+from anthropic import AsyncAnthropic
+
+from hive.budget import Budget
+
+MAX_TOKENS = 128_000
+MAX_ATTEMPTS = 5
+
+
+class AgentStopped(Exception):
+    """The model ended in a way the agent cannot continue from."""
+
+
+def retryable(error: Exception) -> bool:
+    """The SDK retries failed requests, but not a stream that breaks part-way."""
+    if isinstance(error, anthropic.APIStatusError):
+        # An error event inside a stream carries the stream's own 200 status.
+        return error.status_code in (200, 408, 409, 429) or error.status_code >= 500
+    if isinstance(error, (anthropic.APIConnectionError, httpx2.TransportError)):
+        return True
+    # Tool input that is not valid JSON.
+    return isinstance(error, ValueError) and not isinstance(error, anthropic.AnthropicError)
+
+
+class Agent:
+    def __init__(
+        self,
+        name: str,
+        system: str,
+        tools: list,
+        client: AsyncAnthropic,
+        model: str,
+        effort: str,
+        budget: Budget,
+        log: Callable[..., None],
+    ):
+        self.name = name
+        self.model = model
+        self.budget = budget
+        self.log = log
+        self.client = client
+        self.tools = {tool.name: tool for tool in tools}
+        self.messages: list = []
+        self.inbox: list[str] = []
+        self.mail = asyncio.Event()
+        self.busy = False
+        self.container: str | None = None
+        self.request = {
+            "model": model,
+            "max_tokens": MAX_TOKENS,
+            "system": system,
+            "tools": [t.to_dict() for t in tools] + [{"type": "web_search_20260318", "name": "web_search"}],
+            "output_config": {"effort": effort},
+            "cache_control": {"type": "ephemeral"},
+            "context_management": {"edits": [{"type": "compact_20260112"}]},
+            "betas": ["compact-2026-01-12"],
+        }
+        if "haiku" not in model:  # Haiku has no server-side fallback
+            self.request["fallbacks"] = "default"
+            self.request["betas"].append("server-side-fallback-2026-07-01")
+
+    # --- mailbox ---
+
+    def deliver(self, sender: str, text: str) -> None:
+        self.inbox.append(f"[Message from {sender}]\n{text}")
+        self.mail.set()
+
+    def take_mail(self) -> str:
+        text = "\n\n".join(self.inbox)
+        self.inbox.clear()
+        self.mail.clear()
+        return text
+
+    # --- conversation ---
+
+    async def _ask(self):
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            self.budget.check()
+            extra = {"container": self.container} if self.container else {}
+            try:
+                async with self.client.beta.messages.stream(
+                    **self.request, **extra, messages=self.messages
+                ) as stream:
+                    response = await stream.get_final_message()
+            except Exception as error:
+                if self.container and isinstance(error, anthropic.BadRequestError) and "container" in str(error):
+                    self.container = None  # web search's sandbox expired
+                    continue
+                if attempt == MAX_ATTEMPTS or not retryable(error):
+                    raise
+                self.log("retry", self.name, f"{type(error).__name__}: {error}")
+                await asyncio.sleep(min(2**attempt, 30))
+                continue
+            self.budget.record(self.model, response.usage)
+            if response.container:
+                self.container = response.container.id
+            return response
+        raise AgentStopped("the API kept rejecting the request")
+
+    async def _call(self, block) -> dict:
+        self.log("tool", self.name, block.name, input=block.input)
+        failed = False
+        try:
+            if block.name not in self.tools:
+                raise ValueError(f"no tool named {block.name}")
+            text = await self.tools[block.name].call(block.input)
+        except (ValueError, OSError) as error:
+            text, failed = f"Error: {error}", True
+        self.log("result", self.name, text, tool=block.name, failed=failed)
+        return {"type": "tool_result", "tool_use_id": block.id, "content": text, "is_error": failed}
+
+    async def turn(self, text: str, stop: Callable[[], bool] = lambda: False) -> str:
+        """Send text, run tools until the agent ends its turn, and return its closing words."""
+        self.messages.append({"role": "user", "content": text})
+        while True:
+            response = await self._ask()
+            reason = response.stop_reason
+            calls = [b for b in response.content if b.type == "tool_use"]
+            said = "\n".join(b.text for b in response.content if b.type == "text").strip()
+            if reason not in ("tool_use", "end_turn", "max_tokens", "pause_turn"):
+                # Not added to the history, so the conversation stays valid.
+                raise AgentStopped(f"the model stopped with '{reason}'")
+            if response.content:
+                self.messages.append({"role": "assistant", "content": response.content})
+            if said:
+                self.log("say", self.name, said)
+
+            if reason == "end_turn":
+                return said
+            if reason == "pause_turn":
+                continue
+            if reason == "max_tokens":
+                cut = "Your output was cut off at the length limit. Continue in smaller pieces."
+                self.messages.append({"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": b.id, "content": f"Not run. {cut}", "is_error": True}
+                    for b in calls
+                ] or cut})
+                continue
+
+            results = await asyncio.gather(*(self._call(b) for b in calls))
+            if self.inbox:
+                # Inside a tool result: a turn that also used web search accepts nothing else.
+                results[-1]["content"] += "\n\n[Arrived while you were working]\n" + self.take_mail()
+            self.messages.append({"role": "user", "content": results})
+            if stop():
+                return said
+
+    async def serve(self, on_turn_end: Callable[[str], Awaitable[None]]) -> None:
+        """Handle mail forever, reporting after each turn."""
+        while True:
+            await self.mail.wait()
+            self.busy = True
+            try:
+                said = await self.turn(self.take_mail())
+            finally:
+                self.busy = bool(self.inbox)
+            await on_turn_end(said)
