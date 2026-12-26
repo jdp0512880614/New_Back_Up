@@ -18,5 +18,8 @@ hive = "hive.cli:main"
 [tool.setuptools]
 packages = ["hive"]
 
+[tool.setuptools.package-data]
+hive = ["web/*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

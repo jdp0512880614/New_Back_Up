@@ -1,4 +1,4 @@
-"""Command line: hive "what you want built"."""
+"""Command line: hive "what you want built", or hive ui for the control room."""
 
 from __future__ import annotations
 
@@ -42,7 +42,17 @@ def parse(argv: list[str] | None) -> tuple[argparse.Namespace, argparse.Argument
     return p.parse_args(argv), p
 
 
+def new_workspace(root: Path, request: str) -> Path:
+    slug = "-".join(re.findall(r"[a-z0-9]+", request.lower())[:5])[:40] or "build"
+    return root / f"{slug}-{time.strftime('%Y%m%d-%H%M%S')}"
+
+
 def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ["ui"]:
+        from hive.ui import serve
+
+        return serve(argv[1:])
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(errors="replace")  # old Windows consoles cannot print everything
     args, parser = parse(argv)
@@ -54,8 +64,7 @@ def main(argv: list[str] | None = None) -> int:
     if not request.strip():
         parser.error('say what to build, for example: hive "a todo app with a web page"')
 
-    slug = "-".join(re.findall(r"[a-z0-9]+", request.lower())[:5])[:40] or "build"
-    workspace = (args.dir or Path("builds") / f"{slug}-{time.strftime('%Y%m%d-%H%M%S')}").resolve()
+    workspace = (args.dir or new_workspace(Path("builds"), request)).resolve()
     try:
         return asyncio.run(build(request, workspace, args))
     except KeyboardInterrupt:

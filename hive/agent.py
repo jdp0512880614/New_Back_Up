@@ -70,6 +70,7 @@ class Agent:
     # --- mailbox ---
 
     def deliver(self, sender: str, text: str) -> None:
+        self.log("mail", sender, text, to=self.name)
         self.inbox.append(f"[Message from {sender}]\n{text}")
         self.mail.set()
 
@@ -106,7 +107,7 @@ class Agent:
         raise AgentStopped("the API kept rejecting the request")
 
     async def _call(self, block) -> dict:
-        self.log("tool", self.name, block.name, input=block.input)
+        self.log("tool", self.name, block.name, input=block.input, id=block.id)
         failed = False
         try:
             if block.name not in self.tools:
@@ -114,11 +115,18 @@ class Agent:
             text = await self.tools[block.name].call(block.input)
         except (ValueError, OSError) as error:
             text, failed = f"Error: {error}", True
-        self.log("result", self.name, text, tool=block.name, failed=failed)
+        self.log("result", self.name, text, tool=block.name, failed=failed, id=block.id)
         return {"type": "tool_result", "tool_use_id": block.id, "content": text, "is_error": failed}
 
     async def turn(self, text: str, stop: Callable[[], bool] = lambda: False) -> str:
         """Send text, run tools until the agent ends its turn, and return its closing words."""
+        self.log("working", self.name, "")
+        try:
+            return await self._turn(text, stop)
+        finally:
+            self.log("idle", self.name, "")
+
+    async def _turn(self, text: str, stop: Callable[[], bool]) -> str:
         self.messages.append({"role": "user", "content": text})
         while True:
             response = await self._ask()

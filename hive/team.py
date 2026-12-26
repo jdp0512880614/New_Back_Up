@@ -19,6 +19,7 @@ from hive.files import Files
 from hive.shell import SHELL_NAME, Shell
 
 MAX_NUDGES = 3
+POLL_SECONDS = 0.5
 tool = beta_async_tool(eager_input_streaming=True)
 
 
@@ -71,7 +72,10 @@ class Team:
 
     def log(self, kind: str, who: str, text: str, **extra) -> None:
         with (self.state / "log.jsonl").open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"time": time.time(), "kind": kind, "who": who, "text": text, **extra}) + "\n")
+            f.write(json.dumps({"time": time.time(), "kind": kind, "who": who, "text": text,
+                                "spent": round(self.budget.spent, 4), **extra}) + "\n")
+        if kind in ("start", "end", "mail", "working", "idle"):
+            return  # for the control room, not the terminal
         if kind == "result" and not extra.get("failed"):
             return
         if kind == "tool":
@@ -324,7 +328,37 @@ class Team:
             return Verdict(False, f"The review could not be completed: {error}")
         return Verdict(False, "The reviewer never gave a decision.")
 
+    async def _watch(self) -> None:
+        """Show that the run is alive, and pick up what the control room leaves in the state folder."""
+        alive, stop, inbox = self.state / "alive", self.state / "stop", self.state / "inbox"
+        while True:
+            alive.touch()
+            if stop.exists():
+                raise AgentStopped("you stopped it")
+            for note in sorted(inbox.glob("*.txt")):
+                text = note.read_text(encoding="utf-8")
+                note.unlink()
+                self.request += f"\n\n[Added while the team was working]\n{text}"
+                self.agents["lead"].deliver("user", text)
+            await asyncio.sleep(POLL_SECONDS)
+
     async def run(self, request: str) -> Result:
+        (self.state / "stop").unlink(missing_ok=True)
+        self.log("start", "user", request, budget=self.budget.limit, model=self.options.model)
+        try:
+            result = await self._run(request)
+        except BaseException as error:
+            stopped = isinstance(error, (asyncio.CancelledError, KeyboardInterrupt))
+            self.log("end", "user", "The run stopped before the work was finished.", ok=False,
+                     problems="you stopped it" if stopped else f"{type(error).__name__}: {error}")
+            raise
+        finally:
+            for name in ("alive", "stop"):
+                (self.state / name).unlink(missing_ok=True)
+        self.log("end", "user", result.summary, ok=result.ok, problems=result.problems)
+        return result
+
+    async def _run(self, request: str) -> Result:
         self.request = request
         self.result = asyncio.get_running_loop().create_future()
         lead = self._agent("lead", prompts.LEAD, self._lead_tools(), self.options.model)
@@ -336,11 +370,12 @@ class Team:
         lead.deliver("user", start)
 
         lead_task = asyncio.create_task(self._run_lead())
-        self.tasks.append(lead_task)
+        watch_task = asyncio.create_task(self._watch())
+        self.tasks += [lead_task, watch_task]
         try:
-            await asyncio.wait({lead_task, self.result}, return_when=asyncio.FIRST_COMPLETED)
+            await asyncio.wait({lead_task, watch_task, self.result}, return_when=asyncio.FIRST_COMPLETED)
             if not self.result.done():
-                lead_task.result()  # raises what stopped the lead
+                (lead_task if lead_task.done() else watch_task).result()  # raises what stopped the run
             result = self.result.result()
         except (BudgetExceeded, AgentStopped) as error:
             result = Result(False, "The run stopped before the work was finished.", str(error))

@@ -12,6 +12,16 @@ powershell -ExecutionPolicy Bypass -File .\setup.ps1
 .\hive.cmd "a web app that tracks my truck maintenance, with reminders and a CSV export"
 ```
 
+### The control room
+
+Double-click `Control Room.cmd`, or run `.\hive.cmd ui`. It opens in your browser: say what to build, watch the
+agents work, message the lead, stop a run, and preview the result. Every spike on the brain and the traces is
+something an agent really did. Runs started from the terminal in this folder show up too, and closing the
+control room does not stop a run.
+
+It listens on this computer only. It draws at your screen's full resolution and lowers that by itself if the
+graphics card cannot keep up.
+
 ## Mac / Linux
 
 ```bash
@@ -61,6 +71,7 @@ you -> lead  -> hires teammates, who work at the same time and message each othe
 - `agent.py`: one agent's conversation, inbox and tool loop
 - `files.py`, `shell.py`: what agents can touch
 - `prompts.py`: how each role behaves
+- `ui.py`, `web/`: the control room
 
 Exit code is 0 only if the check passed and the reviewer approved.
 

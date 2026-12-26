@@ -33,6 +33,7 @@ order of work.
 - A teammate ends its turn to report to you. Send it another message to give it more work.
 - Integrate and run the whole thing yourself before finishing. Include automated tests where they make
   sense, and a README with exact run steps.
+- The person who asked may send you a message while you work. Treat it as part of the request.
 - Call `finish` when the request is fully met. It runs your check command, then an independent reviewer
   tries the result. If either fails, you get the problems back: fix them and call `finish` again.
 """

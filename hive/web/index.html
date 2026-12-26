@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="hive-token" content="{{token}}">
+<title>hive</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body data-view="home">
+<div id="stage">
+  <canvas id="brain" aria-hidden="true"></canvas>
+  <canvas id="wires" aria-hidden="true"></canvas>
+  <div id="agents" aria-label="Agents"></div>
+</div>
+
+<header>
+  <button id="home" class="word">hive</button>
+  <button id="open-builds" class="quiet" aria-expanded="false" aria-controls="builds">Builds</button>
+  <p id="title"></p>
+  <div id="meter" hidden>
+    <span id="state"></span>
+    <span id="clock" title="Run time"></span>
+    <span id="money"><b id="spent">$0.00</b> <span id="cap"></span><i><i id="fill"></i></i></span>
+    <button id="stop" class="line">Stop</button>
+  </div>
+</header>
+
+<nav id="builds" hidden aria-label="Builds"><ul id="build-list"></ul></nav>
+
+<main id="compose">
+  <h1>What should we build?</h1>
+  <form id="new">
+    <label class="hidden" for="request">What to build</label>
+    <textarea id="request" rows="3" placeholder="A web app that tracks truck maintenance, with reminders and a CSV export"></textarea>
+    <div class="row">
+      <label>Budget <span class="money">$<input id="budget" type="number" min="0.5" max="1000" step="0.5" value="10"></span></label>
+      <label>Thinking
+        <select id="effort"><option value="low">Low</option><option value="medium" selected>Medium</option><option value="high">High</option><option value="xhigh">Extra high</option><option value="max">Max</option></select></label>
+      <label>Teammates
+        <select id="worker"><option value="">Opus 5.6</option><option value="claude-sonnet-5-6">Sonnet 5.6, cheaper</option></select></label>
+      <button class="go">Build it</button>
+    </div>
+    <p id="new-error" class="error" role="alert"></p>
+    <p class="fine">Agents run commands on this computer without asking first.</p>
+  </form>
+</main>
+
+<aside id="side" aria-label="Build details">
+  <div class="tabs" role="tablist">
+    <button role="tab" id="tab-activity" aria-controls="activity" aria-selected="true">Activity</button>
+    <button role="tab" id="tab-files" aria-controls="files" aria-selected="false">Files</button>
+    <button role="tab" id="tab-preview" aria-controls="preview" aria-selected="false">Preview</button>
+  </div>
+  <section id="activity" role="tabpanel" aria-labelledby="tab-activity"><div id="outcome" hidden></div><ol id="feed"></ol></section>
+  <section id="files" role="tabpanel" aria-labelledby="tab-files" hidden><ul id="file-list"></ul><div id="file-view" hidden><button id="file-back" class="quiet">All files</button><h2 id="file-name"></h2><pre id="file-text"></pre></div></section>
+  <section id="preview" role="tabpanel" aria-labelledby="tab-preview" hidden>
+    <div id="preview-bar"><label class="hidden" for="page">Page</label><select id="page"></select><a id="pop" target="_blank" rel="noopener">Open full size</a></div>
+    <iframe id="frame" title="Preview of the build" sandbox="allow-scripts allow-same-origin allow-forms allow-modals allow-downloads allow-popups"></iframe>
+    <p id="no-preview" class="empty" hidden></p>
+  </section>
+  <form id="talk">
+    <label class="hidden" for="note">Message</label>
+    <textarea id="note" rows="1"></textarea>
+    <button id="send" class="go">Send</button>
+    <p id="talk-error" class="error" role="alert"></p>
+  </form>
+</aside>
+
+<footer id="channels" aria-label="Recorded activity per agent"><canvas id="traces" aria-hidden="true"></canvas><div id="names"></div></footer>
+<script type="module" src="/app.js"></script>
+</body>
+</html>
