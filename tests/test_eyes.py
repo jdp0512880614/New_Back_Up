@@ -92,3 +92,14 @@ def test_rejected_picture_does_not_end_the_run(run_team):
     assert code == 0
     text, kinds = results(fake)[0]
     assert "could not accept" in text and "image" not in kinds
+
+
+def test_a_frozen_page_does_not_freeze_the_run(run_team, monkeypatch):
+    monkeypatch.setattr("hive.eyes.LOOK_SECONDS", 4)
+    fake, code = run_team({
+        "lead": [[call("look_at_page", page="stuck.html")], [call("look_at_page", page="fine.html")],
+                 [call("finish", summary="ok", check_command="exit 0")]],
+        "reviewer": [[call("verdict", passed=True)]],
+    }, {"stuck.html": b"<script>setTimeout(() => { while (true); }, 100)</script>", "fine.html": b"<title>Fine</title>"})
+    said = json.dumps(fake.seen("lead")[-1]["messages"])
+    assert code == 0 and "the page froze" in said and "title: Fine" in said

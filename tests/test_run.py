@@ -146,6 +146,20 @@ def test_broken_stream_is_retried(hive, monkeypatch):
     assert fake.seen("lead")[0]["messages"] == fake.seen("lead")[1]["messages"]
 
 
+def test_long_outage_is_waited_out(hive, monkeypatch):
+    real = agent_module.asyncio.sleep
+    monkeypatch.setattr(agent_module.asyncio, "sleep", lambda _: real(0))
+    broken = {"blocks": [say("x")], "break": True}
+    code, _ = hive({"lead": [broken] * 12 + [finish()], "reviewer": [PASS]})
+    assert code == 0
+
+
+def test_text_that_cannot_be_sent_is_cleaned(hive, monkeypatch):
+    monkeypatch.setattr("hive.team.Files.list", lambda *_: "odd \ud800 name")
+    code, fake = hive({"lead": [[call("list_files")], finish()], "reviewer": [PASS]})
+    assert code == 0 and results(fake.seen("lead")[1])[0]["content"] == "odd ? name"
+
+
 def test_truncated_tool_call_is_not_run(hive):
     code, fake = hive({
         "lead": [{"blocks": [call("write_file", path="half.txt", content="ha")], "stop": "max_tokens"}, finish()],

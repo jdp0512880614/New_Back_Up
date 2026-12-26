@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import Awaitable, Callable
 
 import anthropic
@@ -13,6 +14,7 @@ from hive.budget import Budget, BudgetExceeded
 
 MAX_TOKENS = 128_000
 MAX_ATTEMPTS = 5
+OUTAGE_SECONDS = 1800  # how long to wait for the API, or the internet, to come back
 
 
 class AgentStopped(Exception):
@@ -28,6 +30,24 @@ def retryable(error: Exception) -> bool:
         return True
     # Tool input that is not valid JSON.
     return isinstance(error, ValueError) and not isinstance(error, anthropic.AnthropicError)
+
+
+def outage(error: Exception) -> bool:
+    """The API is busy or out of reach. Waiting costs nothing, so be patient."""
+    if isinstance(error, anthropic.APIStatusError):
+        return error.status_code in (200, 429) or error.status_code >= 500
+    return isinstance(error, (anthropic.APIConnectionError, httpx2.TransportError))
+
+
+def encodable(value):
+    """Replace half characters, as in some odd file names, which cannot be sent."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "replace").decode("utf-8")
+    if isinstance(value, dict):
+        return {k: encodable(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [encodable(v) for v in value]
+    return encodable(value.to_dict()) if hasattr(value, "to_dict") else value
 
 
 class Agent:
@@ -86,7 +106,9 @@ class Agent:
     # --- conversation ---
 
     async def _ask(self):
-        for attempt in range(1, MAX_ATTEMPTS + 1):
+        attempt, down_since = 0, None
+        while True:
+            attempt += 1
             self.budget.check()
             extra = {"container": self.container} if self.container else {}
             try:
@@ -101,7 +123,13 @@ class Agent:
                 if isinstance(error, anthropic.BadRequestError) and self._drop_media():
                     self.log("retry", self.name, f"the API rejected a picture or PDF: {error}")
                     continue
-                if attempt == MAX_ATTEMPTS or not retryable(error):
+                if isinstance(error, UnicodeEncodeError) and attempt == 1:
+                    self.messages[-2:] = encodable(self.messages[-2:])
+                    continue
+                down_since = down_since or time.monotonic()
+                waited = time.monotonic() - down_since
+                hopeless = waited > OUTAGE_SECONDS if outage(error) else attempt >= MAX_ATTEMPTS
+                if hopeless or not retryable(error):
                     raise
                 self.log("retry", self.name, f"{type(error).__name__}: {error}")
                 await asyncio.sleep(min(2**attempt, 30))
@@ -110,7 +138,6 @@ class Agent:
             if response.container:
                 self.container = response.container.id
             return response
-        raise AgentStopped("the API kept rejecting the request")
 
     def _drop_media(self) -> bool:
         """Take pictures and PDFs out of the message just rejected, so one bad file cannot end the run.

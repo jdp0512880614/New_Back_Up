@@ -392,12 +392,19 @@ class Team:
         """Show that the run is alive, and pick up what the control room leaves in the state folder."""
         alive, stop, inbox = self.state / "alive", self.state / "stop", self.state / "inbox"
         while True:
-            alive.touch()
+            try:
+                alive.touch()
+                self.shell.stop_floods()
+            except OSError:  # Windows: a virus scanner can hold a file for a moment
+                pass
             if stop.exists():
                 raise AgentStopped("you stopped it")
             for note in sorted(inbox.glob("*.txt")):
-                text = note.read_text(encoding="utf-8")
-                note.unlink()
+                try:
+                    text = note.read_text(encoding="utf-8")
+                    note.unlink()
+                except OSError:
+                    continue  # still held; next time round
                 self.request += f"\n\n[Added while the team was working]\n{text}"
                 self.agents["lead"].deliver("user", text)
             await asyncio.sleep(POLL_SECONDS)

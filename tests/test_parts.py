@@ -103,3 +103,21 @@ def test_budget_counts_every_pass():
     summary, main = part(output_tokens=1_000_000), part(input_tokens=1_000_000)
     budget.record("claude-opus-5-6", part(input_tokens=1_000_000, iterations=[summary, main]))
     assert budget.spent == pytest.approx(28.20)
+
+
+def test_a_command_stuck_printing_is_killed(tmp_path, monkeypatch):
+    monkeypatch.setattr("hive.shell.FLOOD_BYTES", 1_000_000)
+    (tmp_path / "flood.py").write_text("while True: print('x' * 1000)")
+
+    async def go():
+        shell = Shell(tmp_path, tmp_path)
+        code, out = await shell.run(f"{PY} flood.py", timeout=30)
+        _, log = await shell.start(f"{PY} flood.py")
+        while shell.background:
+            await asyncio.sleep(0.1)
+            shell.stop_floods()
+        return code, out, log
+
+    code, out, log = asyncio.run(asyncio.wait_for(go(), 40))
+    assert code and "[killed" in out
+    assert log.stat().st_size < 100_000 and "[killed" in log.read_text()

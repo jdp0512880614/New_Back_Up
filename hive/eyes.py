@@ -13,6 +13,7 @@ import os
 CHANNELS = ("msedge", "chrome", "chromium")
 MAX_SIDE = 1600  # bigger pictures cost more, and the API rejects very large ones
 STEP_MS = 10_000
+LOOK_SECONDS = 45
 STEPS = "click, fill, press, hover, scroll, wait"
 
 
@@ -54,6 +55,23 @@ class Eyes:
 
     async def look(self, url: str, width: int, height: int, dark: bool, full: bool, steps: list[str]) -> tuple[str, bytes]:
         """Open a page, do the steps, and return (what was noticed, JPEG)."""
+        await self._open()
+        # A page stuck in a loop never answers, and Playwright waits for it forever.
+        allowed = LOOK_SECONDS + len(steps) * STEP_MS / 1000
+        try:
+            return await asyncio.wait_for(self._look(url, width, height, dark, full, steps), allowed)
+        except asyncio.TimeoutError:
+            raise ValueError(f"the page froze: it did not answer within {allowed:.0f} seconds. "
+                             "Look for a script that loops without end.") from None
+
+    async def _shut(self, session) -> None:
+        try:
+            await asyncio.wait_for(session.close(), 10)
+        except asyncio.TimeoutError:  # the browser itself is stuck, so the next look gets a new one
+            browser, self.browser = self.browser, None
+            asyncio.ensure_future(browser.close())
+
+    async def _look(self, url: str, width: int, height: int, dark: bool, full: bool, steps: list[str]) -> tuple[str, bytes]:
         from_step = ""
         browser = await self._open()
         from playwright.async_api import Error
@@ -91,7 +109,7 @@ class Eyes:
             noticed = "".join(f"\n{p}" for p in problems[:20])
             raise ValueError(f"{from_step}{error}{noticed}") from None
         finally:
-            await session.close()
+            await self._shut(session)
 
         notes = [f"{page.url}\ntitle: {seen['title'] or '(none)'}\npage height: {seen['h']}px"]
         if seen["w"] > width:
@@ -149,7 +167,7 @@ class Eyes:
                 [base64.b64encode(data).decode(), MAX_SIDE],
             )
         finally:
-            await session.close()
+            await self._shut(session)
         if not result:
             raise ValueError("this is not an image the browser can open, or it is damaged")
         return base64.b64decode(result)

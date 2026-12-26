@@ -94,8 +94,7 @@ function setBusy(who, on, time) {
 }
 
 function add(event, className, ...body) {
-  const feed = $("feed"), box = $("activity");
-  const pinned = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const feed = $("feed");
   const name = event.kind === "mail" ? `${event.who === "user" ? "you" : event.who} to ${event.to}` : event.who;
   const row = make("li", { className }, make("div", { className: "top" }, make("b", { textContent: name }),
     make("time", { textContent: clock(event.time - run.first) })), ...body);
@@ -103,7 +102,6 @@ function add(event, className, ...body) {
   run.speaker = name;
   feed.append(row);
   while (feed.children.length > FEED_LIMIT) feed.firstChild.remove();
-  if (pinned) run.scroll = true;
   return row;
 }
 
@@ -212,6 +210,8 @@ async function poll(mine) {
     const data = await api(`runs/${encodeURIComponent(mine.id)}/events?after=${mine.next}`);
     if (run !== mine) return;
     mine.next = data.next;
+    const box = $("activity"); // measured once per batch: doing it per row makes long builds crawl
+    if (data.events.length && box.scrollHeight - box.scrollTop - box.clientHeight < 60) mine.scroll = true;
     data.events.forEach(take);
     if (data.running !== mine.running) {
       mine.running = data.running;
@@ -398,6 +398,7 @@ addEventListener("hashchange", () => {
 
 // --- the recording strip: when each agent was working, and every action it took ---
 
+let drawn = "";
 function traces() {
   requestAnimationFrame(traces);
   if (!run?.first) return;
@@ -409,6 +410,10 @@ function traces() {
   if (!box.width || !box.height) return;
   const w = Math.round(box.width * dpr), h = Math.round(box.height * dpr);
   if (canvas.width !== w || canvas.height !== h) Object.assign(canvas, { width: w, height: h });
+  const seen = [run.id, w, h, run.marks.length, run.running ? Math.floor(Date.now() / 250) : run.latest,
+    ...[...run.agents.values()].map((a) => a.busy)].join();
+  if (seen === drawn) return;
+  drawn = seen;
   const pen = canvas.getContext("2d"), rem = parseFloat(getComputedStyle(document.documentElement).fontSize) * dpr;
   pen.clearRect(0, 0, w, h);
   const now = run.running ? Date.now() / 1000 : run.latest, span = Math.max(20, now - run.first);
@@ -433,9 +438,13 @@ function traces() {
     }
     pen.lineJoin = "round";
     pen.globalCompositeOperation = "lighter";
+    const last = {};
     for (const mark of run.marks) {
       if (mark.who !== a.name) continue;
-      const mx = x(mark.time), size = tall * (mark.kind === "tool" ? 0.72 : 1), down = mark.kind === "bad" ? -0.7 : 1;
+      const mx = x(mark.time);
+      if (mx - last[mark.kind] < 0.45 * rem) continue; // a long build has more than fit
+      last[mark.kind] = mx;
+      const size = tall * (mark.kind === "tool" ? 0.72 : 1), down = mark.kind === "bad" ? -0.7 : 1;
       pen.beginPath(); // a spike: sharp up, short undershoot
       pen.moveTo(mx - 0.1 * rem, y);
       pen.lineTo(mx, y - size * down);

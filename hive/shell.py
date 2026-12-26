@@ -14,6 +14,8 @@ WINDOWS = os.name == "nt"
 SHELL_NAME = "Windows PowerShell 5.1 (it has no && or ||)" if WINDOWS else "bash"
 SECRET_NAME = re.compile(r"ANTHROPIC|KEY|TOKEN|SECRET|PASSW|CREDENTIAL", re.I)
 OUTPUT_LIMIT = 20_000
+FLOOD_BYTES = 200_000_000  # a command stuck printing would otherwise fill the disk
+FLOOD_NOTE = "\n[killed: it printed more than 200 MB]"
 # Windows PowerShell 5.1 otherwise reads, writes and prints text in old encodings, which garbles it.
 POWERSHELL_UTF8 = (
     "try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch {}; "
@@ -83,19 +85,31 @@ class Shell:
             with os.fdopen(fd, "wb") as output:
                 proc = await self._spawn(command, output)
                 try:
-                    code = await asyncio.wait_for(proc.wait(), timeout)
+                    code = await asyncio.wait_for(self._finish(proc, path), timeout)
                 except asyncio.TimeoutError:
                     code = None
                 finally:
                     kill_tree(proc)
             if code is None:
                 await proc.wait()
-            return code, clip(path)
+            flooded = path.stat().st_size > FLOOD_BYTES
+            return (code or 1, clip(path) + FLOOD_NOTE) if flooded else (code, clip(path))
         finally:
             try:
                 path.unlink()
             except OSError:  # Windows: a stray child still has it open
                 pass
+
+    @staticmethod
+    async def _finish(proc, path: Path) -> int:
+        waiting = asyncio.ensure_future(proc.wait())
+        try:
+            while not (await asyncio.wait({waiting}, timeout=0.2))[0]:
+                if path.stat().st_size > FLOOD_BYTES:
+                    kill_tree(proc)
+            return waiting.result()
+        finally:
+            waiting.cancel()
 
     async def start(self, command: str) -> tuple[int, Path]:
         """Start a long-running command. Return its pid and log file."""
@@ -103,11 +117,21 @@ class Shell:
         log = self.log_dir / f"background-{self.count}.log"
         with log.open("wb") as output:
             proc = await self._spawn(command, output)
-        self.background.append(proc)
+        self.background.append((proc, log))
         return proc.pid, log
 
+    def stop_floods(self) -> None:
+        for proc, log in list(self.background):
+            if log.stat().st_size > FLOOD_BYTES:
+                self.background.remove((proc, log))
+                kill_tree(proc)
+                with log.open("r+b") as f:
+                    f.truncate(OUTPUT_LIMIT)
+                    f.seek(0, os.SEEK_END)
+                    f.write(FLOOD_NOTE.encode())
+
     async def stop_background(self) -> None:
-        procs, self.background = self.background, []
+        procs, self.background = [proc for proc, _ in self.background], []
         for proc in procs:
             kill_tree(proc)
         for proc in procs:
