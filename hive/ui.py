@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from hive.cli import new_workspace
+from hive.cli import new_workspace, whole_request
 from hive.files import Files
 
 WEB = Path(__file__).parent / "web"
@@ -86,13 +86,13 @@ class Runs:
             state = path / ".hive"
             if not state.is_dir():
                 continue
-            request, log = state / "request.txt", state / "log.jsonl"
+            log = state / "log.jsonl"
             last = self._last_event(log)
             running = self.running(path.name)
             status = "running" if running else "done" if last.get("ok") else "unfinished"
             found.append({
                 "id": path.name,
-                "request": request.read_text(encoding="utf-8", errors="replace")[:300] if request.exists() else path.name,
+                "request": whole_request(state)[:300] or path.name,
                 "status": status,
                 "changed": (log if log.exists() else state).stat().st_mtime,
             })
@@ -163,7 +163,7 @@ class Runs:
                 (folder / ".hive").mkdir(parents=True)
             state = folder / ".hive"
             if request:
-                (state / "request.txt").write_text(request, encoding="utf-8")
+                (state / "request.txt").write_text(whole_request(state, request), encoding="utf-8")
             flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
             with (state / "process.log").open("wb") as output:
                 self.processes[folder.name] = subprocess.Popen(

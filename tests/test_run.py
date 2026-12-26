@@ -201,3 +201,14 @@ def test_continue_reuses_the_request(hive):
 def test_bad_key(hive, capsys):
     code, _ = hive({"lead": [{"status": 401, "message": "invalid x-api-key"}]})
     assert code == 2 and "ANTHROPIC_API_KEY" in capsys.readouterr().err
+
+
+def test_a_later_request_adds_to_the_first(hive):
+    hive({"lead": [{"blocks": [], "stop": "refusal"}]}, request="make a clock")
+    _, fake = hive({"lead": [finish()], "reviewer": [PASS]}, request="Keep going.")
+    for who in ("lead", "reviewer"):
+        text = fake.seen(who)[0]["messages"][0]["content"]
+        assert text.count("make a clock") == 1 and "Keep going." in text
+    (hive.dir / ".hive" / "request.txt").write_text("Keep going.")  # as older versions left it
+    _, fake = hive({"lead": [finish()], "reviewer": [PASS]}, request=None)
+    assert "make a clock" in fake.seen("lead")[0]["messages"][0]["content"]

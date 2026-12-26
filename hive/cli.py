@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
 import re
 import sys
 import time
@@ -14,6 +15,7 @@ from anthropic import AsyncAnthropic
 
 from hive.team import Options, Team
 
+ADDED = "\n\n[Asked for later]\n"
 NO_CREDENTIALS = """\
 No working Claude API credentials. Set your key, then open a new terminal:
   PowerShell:  [Environment]::SetEnvironmentVariable("ANTHROPIC_API_KEY", "your-key", "User")
@@ -47,6 +49,21 @@ def new_workspace(root: Path, request: str) -> Path:
     return root / f"{slug}-{time.strftime('%Y%m%d-%H%M%S')}"
 
 
+def whole_request(state: Path, added: str = "") -> str:
+    """Everything asked for in a build so far, oldest first, with anything new at the end."""
+    saved, log = state / "request.txt", state / "log.jsonl"
+    text = saved.read_text(encoding="utf-8", errors="replace").strip() if saved.exists() else ""
+    try:  # older versions replaced the first request with the latest one
+        with log.open(encoding="utf-8") as f:
+            first = json.loads(f.readline())
+        if first["kind"] == "start" and first["text"].strip() not in text:
+            text = f"{first['text'].strip()}{ADDED}{text}" if text else first["text"].strip()
+    except (OSError, ValueError, KeyError):
+        pass
+    added = added.strip()
+    return f"{text}{ADDED}{added}" if text and added and added not in text else text or added
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
     if argv[:1] == ["ui"]:
@@ -58,9 +75,8 @@ def main(argv: list[str] | None = None) -> int:
     args, parser = parse(argv)
 
     request = args.file.read_text(encoding="utf-8") if args.file else " ".join(args.request)
-    saved = args.dir / ".hive" / "request.txt" if args.dir else None
-    if not request.strip() and saved and saved.exists():
-        request = saved.read_text(encoding="utf-8")
+    if args.dir:
+        request = whole_request(args.dir / ".hive", request)
     if not request.strip():
         parser.error('say what to build, for example: hive "a todo app with a web page"')
 

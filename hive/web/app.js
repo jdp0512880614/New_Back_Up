@@ -375,7 +375,7 @@ $("stop").onclick = async () => {
   try { await api(inRun("stop"), {}); } catch (error) { talkError(error); }
   setTimeout(() => ($("stop").disabled = false), 3000);
 };
-$("home").onclick = goHome;
+$("home").onclick = $("new-build").onclick = goHome;
 $("open-builds").onclick = () => toggleBuilds($("builds").hidden);
 $("file-back").onclick = () => show("files");
 TABS.forEach((name, i) => {

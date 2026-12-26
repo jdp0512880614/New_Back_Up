@@ -60,6 +60,7 @@ ul, ol { list-style: none; padding: 0; }
 
 header { position: relative; z-index: 3; height: var(--head); display: flex; align-items: center; gap: 1.4rem; padding: 0 1.5rem; }
 .word { font-size: 1.45rem; font-weight: 650; letter-spacing: -.045em; color: var(--bright); }
+#new-build { flex: none; white-space: nowrap; }
 #title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
 #meter { display: flex; align-items: center; gap: 1.4rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 #state { color: var(--dim); display: flex; align-items: center; gap: .5rem; }
@@ -84,7 +85,7 @@ header { position: relative; z-index: 3; height: var(--head); display: flex; ali
 
 #compose { position: fixed; z-index: 2; left: 50%; bottom: 5dvh; width: min(54rem, calc(100vw - 2 * var(--pad))); transform: translateX(-50%); }
 #compose h1 { font-size: clamp(2.1rem, 4rem, 10vw); font-weight: 550; line-height: 1.05; letter-spacing: -.05em; text-align: center; margin-bottom: 1.6rem; color: var(--bright); text-wrap: balance; }
-[data-view=run] #compose, [data-view=home] #side, [data-view=home] #channels { display: none; }
+[data-view=run] #compose, [data-view=home] #side, [data-view=home] #channels, [data-view=home] #new-build { display: none; }
 #new { background: var(--panel); border: 1px solid var(--edge); border-radius: 22px; padding: 1.2rem 1.25rem 1.1rem; box-shadow: 0 2rem 5rem rgb(0 0 0 / .45); transition: border-color .2s; }
 #new:focus-within { border-color: rgb(160 185 225 / .32); }
 #request { width: 100%; background: none; border: 0; outline: 0; resize: none; overflow-y: hidden; font-size: 1.25rem; line-height: 1.45; letter-spacing: -.01em; color: var(--bright); max-height: 32dvh; }
@@ -152,7 +153,8 @@ pre { font: .8rem/1.6 var(--mono); white-space: pre-wrap; overflow-wrap: anywher
 @media (max-width: 820px) {
   :root { --side: calc(100vw - 2 * var(--pad)); --pad: .6rem; --foot: 0rem; }
   header { gap: .9rem; padding: 0 1rem; }
-  #title, #clock, #cap { display: none; }
+  #title, #clock, #cap, #new-build span, [data-status=running] #new-build { display: none; }
+  #new-build { border: 0; padding: 0; color: var(--dim); }
   #meter { margin-left: auto; gap: .9rem; }
   #field { right: var(--pad); bottom: 56dvh; }
   #side { top: auto; height: calc(56dvh - var(--pad)); }
